@@ -1,21 +1,26 @@
 #!/usr/bin/env python3
-"""Build the v2 front page for make.fun: one 1024x1024 image summing up
+"""Build the v3 front page for make.fun: one 1024x1024 image summing up
 Wednesday 25 November 2026 in world news.
 
-Newspaper style, dense on purpose: a masthead, a stats strip, three
-illustrated lead stories, ten tiles, a world map with pins, a UTC
-timeline, a numbered list of the remaining stories, and a date-check box
-that names look-alike stories from other days.
+Newspaper style, dense on purpose, with real scene illustrations: a
+serif date masthead, a stats strip, a "day in numbers" band, three
+illustrated lead stories, ten illustrated tiles, a dotted world map with
+region-coloured pins, a UTC timeline, a stories-by-region bar chart, a
+numbered list of the remaining stories, and a date-check box with a
+"how sure" legend.
 
 Deterministic: every string, coordinate and colour is fixed. No clock,
 no random numbers, no network. Run: python3 render.py -> entry.png.
 """
+import glob
+import math
 import os
 from collections import Counter
 from PIL import Image, ImageDraw, ImageFont
 
 W, H = 1024, 1024
 HERE = os.path.dirname(os.path.abspath(__file__))
+ASSETS = os.path.join(HERE, "assets")
 OUT = os.path.join(HERE, "entry.png")
 
 # ---------------------------------------------------------------- fonts
@@ -61,9 +66,21 @@ GREEN = (44, 118, 48)
 BROWN = (168, 108, 28)
 ORANGE = (204, 84, 8)
 PURPLE = (102, 52, 124)
+MAUVE = (150, 90, 130)
 SKY = (214, 228, 238)
-LAND = (216, 205, 178)
+LAND_DOT = (178, 166, 138)
 SEA = (232, 238, 240)
+
+REGION_COLOR = {
+    "North America": BLUE, "Middle East": RED, "East Asia": TEAL,
+    "Africa": ORANGE, "Europe": PURPLE, "South Asia": BROWN,
+    "South America": GREEN, "Oceania": MAUVE,
+}
+REGION_SHORT = {
+    "North America": "N AM", "Middle East": "M EAST", "East Asia": "E ASIA",
+    "Africa": "AFRICA", "Europe": "EUROPE", "South Asia": "S ASIA",
+    "South America": "S AM", "Oceania": "OCEANIA",
+}
 
 canvas = Image.new("RGB", (W, H), PAPER)
 d = ImageDraw.Draw(canvas)
@@ -108,84 +125,126 @@ def tag_chip(x, y, label, fill, txt=(255, 255, 255)):
 TAG_FILL = {"REPORTED": (70, 110, 150), "CONFIRMED": (44, 118, 48),
             "ONGOING": (204, 120, 8), "CLAIM": (150, 90, 130)}
 
+def load_art(name):
+    """Find a generated illustration by short name and return it as RGB."""
+    pat = os.path.join(ASSETS, "media-generation-" + name.replace("_", "-") + "-0-*.png")
+    hits = glob.glob(pat)
+    if not hits:
+        raise FileNotFoundError(pat)
+    return Image.open(hits[0]).convert("RGB")
+
+def crop_to(im, tw, th, focus=0.5):
+    """Crop an image to the target aspect, then resize to (tw, th).
+
+    focus is the vertical centre of the crop window as a fraction of the
+    image height (0.5 = middle). Used to keep a subject out of the cut.
+    """
+    w, h = im.size
+    target = tw / th
+    if w / h > target:
+        nw = int(h * target)
+        x0 = (w - nw) // 2
+        box = (x0, 0, x0 + nw, h)
+    else:
+        nh = int(w / target)
+        cy = int(focus * h)
+        y0 = min(max(cy - nh // 2, 0), h - nh)
+        box = (0, y0, w, y0 + nh)
+    return im.crop(box).resize((tw, th), Image.LANCZOS)
+
+def paste_art(name, x0, y0, x1, y1, focus=0.5):
+    """Paste a generated illustration into a box, cropped to its aspect."""
+    im = crop_to(load_art(name), x1 - x0, y1 - y0, focus)
+    canvas.paste(im, (x0, y0))
+
 # --------------------------------------------------------------- data
-# (number, region, source, kicker, colour, headline, sub, status, icon)
+# (number, dateline, sources, accent, headline, sub, status, art, focus)
 LEADS = [
-    (1, "North America", "REUTERS", "TRADE", RUST,
+    (1, "WASHINGTON, US · TRADE", "REUTERS · AP", RUST,
      "US proposes new tariffs on 14 economies",
-     "China faces up to 20% after an 8-month probe.",
-     "REPORTED", "ship"),
-    (2, "Middle East", "REUTERS", "MIDDLE EAST", RED,
+     "China faces up to 20% after an 8-month probe; allies warn of "
+     "retaliation as markets slide.",
+     "REPORTED", "lead_ship", 0.5),
+    (2, "RIYADH, SAUDI ARABIA · MIDDLE EAST", "REUTERS · AP", RED,
      "Houthi drone hits Riyadh's tallest tower",
-     "11 hurt; the refinery was also claimed hit.",
-     "REPORTED", "tower"),
-    (3, "East Asia", "XINHUA", "SPACE", BLUE,
+     "11 hurt in the PIF Tower strike; the refinery at Ras Tanura "
+     "was also claimed hit.",
+     "REPORTED", "lead_tower", 0.38),
+    (3, "JIUQUAN, CHINA · SPACE", "XINHUA · REUTERS", BLUE,
      "Shenzhou-24 lifts off with a first for Tiangong",
-     "Zeeshan Ali is the first foreigner aboard.",
-     "CONFIRMED", "rocket"),
+     "Zeeshan Ali of Pakistan is the first foreigner aboard the "
+     "Chinese station.",
+     "CONFIRMED", "lead_rocket", 0.5),
 ]
 
+# (number, dateline, source, accent, headline, status, art, focus)
 TILES = [
-    (4, "North America", "REUTERS", "TECH", RED,
-     "Huawei guilty on 10 counts",
-     "Bank fraud and trade secrets", "CONFIRMED", "phone"),
-    (5, "Africa", "AP", "EGYPT", ORANGE,
-     "Tanker fire kills 31 on Cairo ring road",
-     "27 vehicles burn; 21 hurt", "REPORTED", "flame"),
-    (6, "South Asia", "AFP", "LABOUR", GREEN,
-     "Garment pay up 36% to $139",
-     "Weeks of protests shut factories", "CONFIRMED", "shirt"),
-    (7, "Middle East", "REUTERS", "HORMUZ", BROWN,
-     "Iran says mines hit two tankers",
-     "No authority has confirmed it", "CLAIM", "mine"),
-    (8, "Europe", "REUTERS", "UKRAINE", BLUE,
-     "Drones hit two Samara refineries",
-     "Syzran and Kuibyshev ablaze", "REPORTED", "bolt"),
-    (9, "South America", "AP", "COLOMBIA", TEAL,
-     "Cartagena hostages freed",
-     "Police storm it; captor killed", "REPORTED", "shop"),
-    (10, "North America", "AP", "THANKSGIVING", BROWN,
-     "Macy's parade postponed",
-     "A first in 100 years", "CONFIRMED", "rain"),
-    (11, "Europe", "REUTERS", "POLAND", NAVY,
-     "Poland plans border no-fly zone",
-     "After Russian incursions", "REPORTED", "shield"),
-    (12, "Middle East", "REUTERS", "ISRAEL", PURPLE,
-     "Judges urge dropping Netanyahu case",
-     "'Unlikely to convict'", "REPORTED", "scales"),
-    (13, "East Asia", "REUTERS", "CHINA", RED,
-     "Shanghai chief Chen Jining probed",
-     "A rising star under investigation", "REPORTED", "flag"),
+    (4, "BROOKLYN, US · TECH", "REUTERS", RED,
+     "Huawei guilty on 10 counts", "CONFIRMED", "tile_court", 0.55),
+    (5, "CAIRO, EGYPT · FIRE", "AP", ORANGE,
+     "Tanker fire kills 31 on Cairo ring road", "REPORTED", "tile_tanker", 0.5),
+    (6, "DHAKA, BANGLADESH · LABOUR", "AFP", GREEN,
+     "Garment pay up 36% to $139", "CONFIRMED", "tile_garment", 0.5),
+    (7, "TEHRAN, IRAN · ENERGY", "REUTERS", BROWN,
+     "Iran says mines hit two tankers", "CLAIM", "tile_strait", 0.5),
+    (8, "SAMARA, RUSSIA · UKRAINE", "REUTERS", BLUE,
+     "Drones hit two Samara refineries", "REPORTED", "tile_refinery", 0.5),
+    (9, "CARTAGENA, COLOMBIA · RESCUE", "AP", TEAL,
+     "Cartagena hostages freed", "REPORTED", "tile_rescue", 0.5),
+    (10, "NEW YORK, US · PARADE", "AP", BROWN,
+     "Macy's parade postponed", "CONFIRMED", "tile_parade", 0.45),
+    (11, "WARSAW, POLAND · DEFENCE", "REUTERS", NAVY,
+     "Poland plans border no-fly zone", "REPORTED", "tile_border", 0.45),
+    (12, "JERUSALEM, ISRAEL · COURTS", "REUTERS", PURPLE,
+     "Judges urge dropping Netanyahu case", "REPORTED", "tile_courthouse", 0.5),
+    (13, "SHANGHAI, CHINA · POLITICS", "REUTERS", RED,
+     "Shanghai chief Chen Jining probed", "REPORTED", "tile_govt", 0.5),
 ]
 
-# (number, region, source, one-line story) — stories 14..33
+# (number, region, city, source, one-line story) — stories 14..33
 REST = [
-    (14, "Middle East", "REUTERS", "Iraq court lets troops deploy at borders, oversee oil fields"),
-    (15, "Africa", "REUTERS", "RSF drones kill 19 in Sudan's Blue Nile state"),
-    (16, "Middle East", "REUTERS", "Israeli strike kills senior Hamas security chief in Gaza"),
-    (17, "Middle East", "REUTERS", "US tells citizens to leave Iran after Gulf attacks"),
-    (18, "Middle East", "REUTERS", "Coalition strikes Hodeidah port; Houthis threaten Jeddah"),
-    (19, "Middle East", "REUTERS", "IS attack kills 2 Syrian security staff in Hasaka"),
-    (20, "Africa", "REUTERS", "Saudi national kidnapped by suspected IS men in Niger"),
-    (21, "North America", "BEA", "US GDP revised up to 4.3% in the third quarter"),
-    (22, "East Asia", "REUTERS", "Asian stocks tumble; KOSPI sinks 6.2%"),
-    (23, "North America", "REUTERS", "Nvidia down 3.9% as the AI rout deepens"),
-    (24, "North America", "REUTERS", "Dell posts record quarter; AI servers hit $22bn"),
-    (25, "North America", "REUTERS", "Microsoft declares 'Code Red' after historic outage"),
-    (26, "North America", "REUTERS", "US consumer confidence at a near two-year high"),
-    (27, "North America", "FAA", "O'Hare ground stops snarl Thanksgiving travel"),
-    (28, "North America", "REUTERS", "Abrego Garcia flies to Spain after deportation fight"),
-    (29, "North America", "REUTERS", "NY court upholds Mayor Mamdani's rent freeze"),
-    (30, "North America", "AP", "Army detonates explosives stockpile in Iowa"),
-    (31, "Oceania", "AP", "Solomons sign security pact with Australia"),
-    (32, "Middle East", "UN", "UN warns of new Israeli attacks in Gaza"),
-    (33, "North America", "WHO", "WHO urges end to US fuel blockade on Cuba"),
+    (14, "Middle East", "BAGHDAD", "REUTERS", "Iraq court lets troops deploy"),
+    (15, "Africa", "DAMAZIN", "REUTERS", "RSF drones kill 19 in Blue Nile"),
+    (16, "Middle East", "GAZA", "REUTERS", "Israel kills Hamas security chief"),
+    (17, "Middle East", "TEHRAN", "REUTERS", "US tells citizens to leave Iran"),
+    (18, "Middle East", "HODEIDAH", "REUTERS", "Coalition strikes Hodeidah port"),
+    (19, "Middle East", "HASAKA", "REUTERS", "IS attack kills 2 in Hasaka"),
+    (20, "Africa", "NIAMEY", "REUTERS", "Saudi national kidnapped in Niger"),
+    (21, "North America", "WASHINGTON", "BEA", "US GDP revised up to 4.3%"),
+    (22, "East Asia", "SEOUL", "REUTERS", "Asian stocks tumble; KOSPI -6.2%"),
+    (23, "North America", "NEW YORK", "REUTERS", "Nvidia down 3.9% in AI rout"),
+    (24, "North America", "NEW YORK", "REUTERS", "Dell posts record AI quarter"),
+    (25, "North America", "REDMOND", "REUTERS", "Microsoft declares 'Code Red'"),
+    (26, "Europe", "BRUSSELS", "REUTERS", "EU sanctions 15 Russian entities"),
+    (27, "Europe", "BERLIN", "REUTERS", "Germany to spend €4bn on Patriots"),
+    (28, "Africa", "CAPE TOWN", "REUTERS", "Court ends Ramaphosa case"),
+    (29, "Africa", "ABUJA", "REUTERS", "Nigeria holds rate at 23%"),
+    (30, "South America", "CARACAS", "REUTERS", "Venezuela signs $400m Shell deal"),
+    (31, "Oceania", "HONIARA", "AP", "Solomons sign Australia pact"),
+    (32, "Middle East", "NEW YORK", "UN", "UN warns of new Israeli attacks"),
+    (33, "North America", "HAVANA", "WHO", "WHO urges end to US fuel blockade"),
 ]
 
-ALL = LEADS + TILES + [(n, r, s, "", None, t, "", "", "") for (n, r, s, t) in REST]
-N_STORIES = len(ALL)
-REGIONS = Counter(story[1] for story in ALL)
-SOURCES = sorted({story[2] for story in ALL})
+LEAD_REGIONS = ["North America", "Middle East", "East Asia"]
+TILE_REGIONS = ["North America", "Africa", "South Asia", "Middle East",
+                "Europe", "South America", "North America", "Europe",
+                "Middle East", "East Asia"]
+ALL_REGIONS = (LEAD_REGIONS + TILE_REGIONS
+               + [r for (_, r, _, _, _) in REST])
+N_STORIES = 3 + 10 + len(REST)
+REGIONS = Counter(ALL_REGIONS)
+SOURCES = sorted({s for (_, _, s, _, _, _, _, _, _) in LEADS}
+                 | {s for (_, _, s, _, _, _, _, _) in TILES}
+                 | {s for (_, _, _, s, _) in REST})
+
+NUMBERS = [
+    ("20%", "TOP RATE ON CHINA"),
+    ("14", "ECONOMIES HIT"),
+    ("11", "HURT IN RIYADH"),
+    ("31", "KILLED IN CAIRO"),
+    ("36%", "PAY RISE, DHAKA"),
+    ("100", "MACY'S PARADE"),
+]
 
 TIMELINE = [
     ("00:18", "Shenzhou-24 lifts off from Jiuquan"),
@@ -207,222 +266,103 @@ DATECHECK = [
 d.rectangle([8, 8, W - 9, H - 9], outline=NAVY, width=3)
 
 # ------------------------------------------------------------ masthead
-d.rectangle([14, 14, 1010, 106], fill=NAVY)
-put_centre(512, 20, "THE WORLD IN ONE DAY", fb(46), (255, 255, 255))
-put_spaced(512, 70, "WEDNESDAY  •  25 NOVEMBER 2026", sb(16), AMBER, gap=4)
-put_centre(512, 92, "Tariffs, a tower strike and a guilty verdict — plus a launch, a parade postponed and 28 more stories.",
-           fbi(13), (220, 225, 232))
+d.rectangle([14, 14, 1010, 116], fill=NAVY)
+put_spaced(512, 22, "THE WORLD IN ONE DAY", sb(12), AMBER, gap=4)
+put_centre(512, 38, "Wednesday 25 November 2026", fb(40), (255, 255, 255))
+d.text((512 - d.textlength(
+    "Tariffs hit 14 economies, a drone strikes Riyadh's tallest tower, "
+    "and Shenzhou-24 carries the first foreigner to Tiangong.",
+    font=fbi(13)) / 2, 90),
+    "Tariffs hit 14 economies, a drone strikes Riyadh's tallest tower, "
+    "and Shenzhou-24 carries the first foreigner to Tiangong.",
+    font=fbi(13), fill=(255, 190, 170))
 
 # -------------------------------------------------------------- stats
-# three boxes + region breakdown line
-BOXES = [(14, 190), (360, 190), (706, 190)]
-LABELS = [f"{N_STORIES} STORIES", f"{len(REGIONS)} REGIONS", f"{len(SOURCES)} SOURCES"]
-for (x0, _), label in zip(BOXES, LABELS):
-    d.rectangle([x0, 112, x0 + 300, 136], outline=NAVY, width=2)
-    put_centre(x0 + 150, 117, label, sb(15), RED)
-# rainbow strip
-STRIP = [RED, ORANGE, AMBER, GREEN, TEAL, BLUE, PURPLE]
-sw = 996 / len(STRIP)
-for i, col in enumerate(STRIP):
-    d.rectangle([14 + i * sw, 140, 14 + (i + 1) * sw, 146], fill=col)
-region_line = "  ·  ".join(f"{r} {REGIONS[r]}" for r in
-                           sorted(REGIONS, key=lambda k: -REGIONS[k]))
-put_centre(512, 150, region_line, sr(11), GREY)
+for x0, label in zip((14, 360, 706),
+                     [f"{N_STORIES} STORIES", f"{len(REGIONS)} REGIONS",
+                      f"{len(SOURCES)} SOURCES"]):
+    d.rectangle([x0, 122, x0 + 300, 146], outline=NAVY, width=2)
+    put_centre(x0 + 150, 127, label, sb(15), RED)
 
-# ------------------------------------------------- lead illustrations
-# Each scene is drawn in a box (x0, y0, x1, y1). Keep them flat and bold:
-# big shapes, two or three colours, no fine detail.
+# ------------------------------------------- region chips (coloured)
+chip_items = sorted(REGIONS.items(), key=lambda kv: -kv[1])
+chip_w = []
+for region, count in chip_items:
+    label = f"{region} {count}"
+    chip_w.append(d.textlength(label, font=sb(11)) + 18)
+gap = 8
+total = sum(chip_w) + gap * (len(chip_w) - 1)
+x = 512 - total / 2
+for (region, count), w in zip(chip_items, chip_w):
+    d.rounded_rectangle([x, 150, x + w, 168], radius=9,
+                        fill=REGION_COLOR[region])
+    put_centre(x + w / 2, 153, f"{region} {count}", sb(11), (255, 255, 255))
+    x += w + gap
 
-def scene_ship(x0, y0, x1, y1):
-    d.rectangle([x0, y0, x1, y1], fill=SKY)
-    d.rectangle([x0, y1 - 16, x1, y1], fill=(52, 96, 132))
-    # hull
-    d.polygon([(x0 + 18, y1 - 40), (x1 - 18, y1 - 40), (x1 - 44, y1 - 16),
-               (x0 + 44, y1 - 16)], fill=(24, 48, 70))
-    # two rows of containers, kept clear of the big "20%" at top left
-    cols = [RUST, TEAL, AMBER, (90, 110, 130)]
-    for i, c in enumerate(cols):
-        cx = x0 + 112 + i * 52
-        d.rectangle([cx, y1 - 68, cx + 46, y1 - 42], fill=c,
-                    outline=(255, 255, 255), width=2)
-    for i, c in enumerate([TEAL, AMBER]):
-        cx = x0 + 138 + i * 52
-        d.rectangle([cx, y1 - 92, cx + 46, y1 - 70], fill=c,
-                    outline=(255, 255, 255), width=2)
-    d.text((x0 + 12, y0 + 8), "20%", font=sb(34), fill=(255, 255, 255))
-
-def scene_tower(x0, y0, x1, y1):
-    d.rectangle([x0, y0, x1, y1], fill=(28, 34, 44))
-    for i in range(5):
-        d.rectangle([x0 + 14 + i * 62, y1 - 12, x0 + 30 + i * 62, y1 - 6], fill=(200, 170, 90))
-    # PIF tower silhouette
-    d.polygon([(x0 + 120, y1 - 12), (x0 + 128, y0 + 26), (x0 + 150, y0 + 8),
-               (x0 + 172, y0 + 26), (x0 + 180, y1 - 12)], fill=(120, 140, 165))
-    d.polygon([(x0 + 132, y0 + 30), (x0 + 150, y0 + 14), (x0 + 168, y0 + 30)],
-              fill=(200, 170, 90))
-    for wy in range(y0 + 44, y1 - 20, 16):
-        for wx in (138, 152, 166):
-            d.rectangle([x0 + wx - 3, wy, x0 + wx + 3, wy + 7], fill=(255, 235, 170))
-    # drone + burst
-    d.ellipse([x0 + 228, y0 + 26, x0 + 244, y0 + 42], fill=(255, 255, 255))
-    d.line([x0 + 222, y0 + 34, x0 + 250, y0 + 34], fill=(255, 255, 255), width=2)
-    d.line([x0 + 236, y0 + 20, x0 + 236, y0 + 48], fill=(255, 255, 255), width=2)
-    for ang in range(0, 360, 45):
-        import math
-        r = 12
-        x2 = x0 + 236 + int(r * math.cos(math.radians(ang)))
-        y2 = y0 + 34 + int(r * math.sin(math.radians(ang)))
-        d.line([x0 + 236, y0 + 34, x2, y2], fill=AMBER, width=2)
-    d.text((x0 + 12, y0 + 8), "11 HURT", font=sb(20), fill=(255, 255, 255))
-
-def scene_rocket(x0, y0, x1, y1):
-    d.rectangle([x0, y0, x1, y1], fill=(12, 24, 48))
-    for (sx, sy) in [(x0 + 30, y0 + 18), (x0 + 260, y0 + 30), (x0 + 90, y0 + 10),
-                     (x0 + 210, y0 + 60), (x0 + 50, y0 + 70), (x0 + 290, y0 + 78)]:
-        d.ellipse([sx - 2, sy - 2, sx + 2, sy + 2], fill=(255, 255, 255))
-    d.ellipse([x0 + 60, y1 - 30, x1 - 60, y1], fill=(52, 96, 132))
-    d.ellipse([x0 + 90, y1 - 18, x1 - 90, y1], fill=(36, 110, 108))
-    # rocket body
-    cx = (x0 + x1) // 2
-    d.polygon([(cx, y0 + 6), (cx - 14, y0 + 30), (cx + 14, y0 + 30)], fill=RED)
-    d.rectangle([cx - 14, y0 + 30, cx + 14, y1 - 46], fill=(240, 240, 238))
-    d.ellipse([cx - 6, y0 + 36, cx + 6, y0 + 48], outline=BLUE, width=2)
-    d.polygon([(cx - 14, y1 - 58), (cx - 27, y1 - 34), (cx - 14, y1 - 44)], fill=RED)
-    d.polygon([(cx + 14, y1 - 58), (cx + 27, y1 - 34), (cx + 14, y1 - 44)], fill=RED)
-    d.polygon([(cx - 8, y1 - 46), (cx + 8, y1 - 46), (cx, y1 - 24)], fill=ORANGE)
-    d.polygon([(cx - 4, y1 - 46), (cx + 4, y1 - 46), (cx, y1 - 32)], fill=AMBER)
-    d.text((x0 + 12, y0 + 8), "1ST FOREIGNER", font=sb(16), fill=(255, 255, 255))
-
-LEAD_SCENES = {"ship": scene_ship, "tower": scene_tower, "rocket": scene_rocket}
+# -------------------------------------------- the day in numbers
+put_spaced(512, 172, "THE DAY IN NUMBERS", sb(10), GREY, gap=3)
+CELL_W = 996 / len(NUMBERS)
+for i, (num, cap) in enumerate(NUMBERS):
+    cx = 14 + CELL_W * (i + 0.5)
+    put_centre(cx, 184, num, sb(24), RED)
+    put_centre(cx, 208, cap, sb(9), GREY)
 
 # ------------------------------------------------------------ leads
-LEAD_Y, LEAD_H = 168, 200
+LEAD_Y, LEAD_H = 220, 220
 LEAD_W, LEAD_GAP = 324, 12
-for i, (num, region, src, kick, accent, head, sub, status, icon) in enumerate(LEADS):
+for i, (num, dateline, srcs, accent, head, sub, status, art, focus) in enumerate(LEADS):
     x0 = 14 + i * (LEAD_W + LEAD_GAP)
     x1, y0, y1 = x0 + LEAD_W, LEAD_Y, LEAD_Y + LEAD_H
     d.rectangle([x0, y0, x1, y1], fill=CARD, outline=NAVY, width=2)
-    # illustration strip on top
-    LEAD_SCENES[icon](x0 + 2, y0 + 2, x1 - 2, y0 + 88)
-    # number badge + kicker
-    d.ellipse([x0 + 8, y0 + 92, x0 + 30, y0 + 114], fill=RED)
-    put_centre(x0 + 19, y0 + 96, str(num), sb(13), (255, 255, 255))
-    d.text((x0 + 36, y0 + 96), kick, font=sb(13), fill=accent)
-    # headline, two lines max, then one sub line, then source + tag
-    fy = y0 + 118
-    for ln in text_wrap(head, fb(21), LEAD_W - 24)[:2]:
-        d.text((x0 + 12, fy), ln, font=fb(21), fill=INK)
-        fy += 23
-    d.text((x0 + 12, y0 + 164), sub, font=sr(12), fill=GREY)
-    d.text((x0 + 12, y1 - 16), f"SOURCE: {src}", font=sb(10), fill=GREY)
-    tag_chip(x1 - 78, y1 - 18, status, TAG_FILL[status])
-
-# ------------------------------------------------------- tile icons
-# Each icon draws inside a ~40px square centred on (cx, cy).
-def ic_phone(cx, cy, col):
-    d.rounded_rectangle([cx - 13, cy - 17, cx + 13, cy + 17], radius=4, fill=NAVY)
-    d.rectangle([cx - 9, cy - 12, cx + 9, cy + 9], fill=(235, 240, 245))
-    d.rectangle([cx - 4, cy - 8, cx + 4, cy + 4], fill=col)
-    d.ellipse([cx - 2, cy + 12, cx + 2, cy + 16], fill=(255, 255, 255))
-
-def ic_flame(cx, cy, col):
-    d.polygon([(cx, cy - 18), (cx + 6, cy - 7), (cx + 11, cy + 2),
-               (cx + 8, cy + 12), (cx - 8, cy + 12), (cx - 11, cy + 2),
-               (cx - 6, cy - 7)], fill=col)
-    d.polygon([(cx, cy - 6), (cx + 4, cy + 1), (cx + 3, cy + 9),
-               (cx - 3, cy + 9), (cx - 4, cy + 1)], fill=(255, 200, 60))
-
-def ic_shirt(cx, cy, col):
-    d.polygon([(cx - 5, cy - 14), (cx + 5, cy - 14), (cx + 5, cy - 10),
-               (cx + 14, cy - 5), (cx + 14, cy + 2), (cx + 8, cy - 1),
-               (cx + 8, cy + 16), (cx - 8, cy + 16), (cx - 8, cy - 1),
-               (cx - 14, cy + 2), (cx - 14, cy - 5), (cx - 5, cy - 10)], fill=col)
-
-def ic_mine(cx, cy, col):
-    d.ellipse([cx - 10, cy - 10, cx + 10, cy + 10], fill=col)
-    for ang in range(0, 360, 45):
-        import math
-        x2 = cx + int(14 * math.cos(math.radians(ang)))
-        y2 = cy + int(14 * math.sin(math.radians(ang)))
-        d.line([cx, cy, x2, y2], fill=col, width=2)
-    d.ellipse([cx - 3, cy - 3, cx + 3, cy + 3], fill=(255, 255, 255))
-
-def ic_bolt(cx, cy, col):
-    d.polygon([(cx + 2, cy - 18), (cx - 8, cy + 2), (cx - 1, cy + 2),
-               (cx - 3, cy + 18), (cx + 8, cy - 3), (cx + 1, cy - 3)], fill=col)
-
-def ic_shop(cx, cy, col):
-    d.rectangle([cx - 14, cy - 6, cx + 14, cy + 16], fill=col)
-    d.polygon([(cx - 16, cy - 6), (cx + 16, cy - 6), (cx + 12, cy - 14),
-               (cx - 12, cy - 14)], fill=col)
-    d.rectangle([cx - 8, cy + 2, cx + 8, cy + 8], fill=(255, 255, 255))
-
-def ic_rain(cx, cy, col):
-    d.ellipse([cx - 13, cy - 12, cx - 1, cy + 0], fill=col)
-    d.ellipse([cx - 3, cy - 12, cx + 13, cy + 0], fill=col)
-    d.rectangle([cx - 13, cy - 6, cx + 13, cy - 1], fill=col)
-    for dx in (-9, 0, 9):
-        d.line([cx + dx, cy + 6, cx + dx - 2, cy + 14], fill=BLUE, width=2)
-
-def ic_shield(cx, cy, col):
-    d.polygon([(cx, cy - 16), (cx + 12, cy - 11), (cx + 12, cy + 2),
-               (cx, cy + 17), (cx - 12, cy + 2), (cx - 12, cy - 11)], fill=col)
-    d.line([cx - 5, cy, cx - 1, cy + 5], fill=(255, 255, 255), width=2)
-    d.line([cx - 1, cy + 5, cx + 6, cy - 6], fill=(255, 255, 255), width=2)
-
-def ic_scales(cx, cy, col):
-    d.line([cx, cy - 15, cx, cy + 14], fill=col, width=3)
-    d.line([cx - 12, cy - 12, cx + 12, cy - 12], fill=col, width=2)
-    for sx in (-12, 12):
-        d.line([cx + sx, cy - 12, cx + sx, cy - 4], fill=col, width=2)
-        d.polygon([(cx + sx - 6, cy - 4), (cx + sx + 6, cy - 4),
-                   (cx + sx, cy + 4)], fill=col)
-    d.rectangle([cx - 13, cy + 14, cx + 13, cy + 17], fill=col)
-
-def ic_flag(cx, cy, col):
-    d.line([cx - 8, cy - 16, cx - 8, cy + 16], fill=NAVY, width=2)
-    d.polygon([(cx - 8, cy - 16), (cx + 12, cy - 11), (cx - 8, cy - 6)], fill=col)
-
-ICONS = {"phone": ic_phone, "flame": ic_flame, "shirt": ic_shirt,
-         "mine": ic_mine, "bolt": ic_bolt, "shop": ic_shop,
-         "rain": ic_rain, "shield": ic_shield, "scales": ic_scales,
-         "flag": ic_flag}
+    # generated scene illustration on top
+    paste_art(art, x0 + 2, y0 + 2, x1 - 2, y0 + 102, focus)
+    # number badge + dateline
+    d.ellipse([x0 + 8, y0 + 108, x0 + 30, y0 + 130], fill=RED)
+    put_centre(x0 + 19, y0 + 112, str(num), sb(13), (255, 255, 255))
+    d.text((x0 + 36, y0 + 112), dateline, font=sb(11), fill=accent)
+    # headline, two lines max
+    fy = y0 + 132
+    for ln in text_wrap(head, fb(20), LEAD_W - 24)[:2]:
+        d.text((x0 + 12, fy), ln, font=fb(20), fill=INK)
+        fy += 22
+    # sub, two lines max
+    for ln in text_wrap(sub, sr(12), LEAD_W - 24)[:2]:
+        d.text((x0 + 12, fy), ln, font=sr(12), fill=GREY)
+        fy += 14
+    d.text((x0 + 12, y1 - 14), f"SOURCE: {srcs}", font=sb(10), fill=GREY)
+    tag_chip(x1 - 78, y1 - 16, status, TAG_FILL[status])
 
 # ------------------------------------------------------------- tiles
-TILE_W, TILE_H, TILE_GAP = 192, 108, 9
-TILE_Y0, TILE_Y1 = 376, 490
-for i, (num, region, src, kick, accent, head, sub, status, icon) in enumerate(TILES):
+TILE_W, TILE_H, TILE_GAP = 192, 112, 9
+TILE_Y0, TILE_Y1 = 448, 566
+for i, (num, dateline, src, accent, head, status, art, focus) in enumerate(TILES):
     col, row = i % 5, i // 5
     x0 = 14 + col * (TILE_W + TILE_GAP)
     y0 = TILE_Y0 + row * (TILE_H + 6)
     x1, y1 = x0 + TILE_W, y0 + TILE_H
     d.rectangle([x0, y0, x1, y1], fill=CARD, outline=FAINT, width=1)
-    d.rectangle([x0, y0, x1, y0 + 4], fill=accent)
-    # number badge + kicker
-    d.ellipse([x0 + 8, y0 + 10, x0 + 26, y0 + 28], fill=accent)
-    put_centre(x0 + 17, y0 + 13, str(num), sb(11), (255, 255, 255))
-    d.text((x0 + 31, y0 + 13), kick, font=sb(11), fill=accent)
-    # icon disc on the right
-    icx, icy = x1 - 26, y0 + 24
-    d.ellipse([icx - 18, icy - 18, icx + 18, icy + 18], fill=(238, 236, 228))
-    ICONS[icon](icx, icy, accent)
-    fy = y0 + 34
-    for ln in text_wrap(head, sb(14), TILE_W - 16)[:2]:
-        d.text((x0 + 8, fy), ln, font=sb(14), fill=INK)
-        fy += 17
-    for ln in text_wrap(sub, sr(11), TILE_W - 16)[:1]:
-        d.text((x0 + 8, fy + 1), ln, font=sr(11), fill=GREY)
-    d.text((x0 + 8, y1 - 16), src, font=sb(9), fill=GREY)
-    tag_chip(x1 - 66, y1 - 17, status, TAG_FILL[status])
+    # generated scene illustration strip on top
+    paste_art(art, x0, y0, x1, y0 + 44, focus)
+    # number badge + dateline
+    d.ellipse([x0 + 8, y0 + 50, x0 + 24, y0 + 66], fill=accent)
+    put_centre(x0 + 16, y0 + 53, str(num), sb(10), (255, 255, 255))
+    d.text((x0 + 28, y0 + 53), dateline, font=sb(10), fill=accent)
+    # headline, two lines max
+    fy = y0 + 68
+    for ln in text_wrap(head, sb(13), TILE_W - 16)[:2]:
+        d.text((x0 + 8, fy), ln, font=sb(13), fill=INK)
+        fy += 15
+    d.text((x0 + 8, y1 - 14), src, font=sb(9), fill=GREY)
+    tag_chip(x1 - 66, y1 - 15, status, TAG_FILL[status])
 
 # ------------------------------------------------- map + timeline
 MAP_X0, MAP_X1 = 14, 470
-MAP_Y0, MAP_Y1 = 604, 728
+MAP_Y0, MAP_Y1 = 684, 786
 TL_X0, TL_X1 = 478, 1010
 
-d.text((MAP_X0, MAP_Y0 + 4), "WHERE IT HAPPENED — PINS 1–13", font=sb(12), fill=NAVY)
-d.text((MAP_X0 + 268, MAP_Y0 + 4), "(4 AND 10 SHARE NEW YORK)", font=sr(10), fill=GREY)
-d.text((TL_X0, MAP_Y0 + 4), "THE DAY IN UTC", font=sb(12), fill=NAVY)
+d.text((MAP_X0, MAP_Y0 + 2), "WHERE IT HAPPENED — PINS 1–13", font=sb(12), fill=NAVY)
+d.text((MAP_X0 + 268, MAP_Y0 + 2), "(4 AND 10 SHARE NEW YORK)", font=sr(10), fill=GREY)
+d.text((TL_X0, MAP_Y0 + 2), "THE DAY IN UTC", font=sb(12), fill=NAVY)
 
 # simplified continents as (lon, lat) outlines, equirectangular
 CONTINENTS = [
@@ -468,64 +408,114 @@ CONTINENTS = [
 
 def project(lon, lat):
     x = MAP_X0 + (lon + 170) / 360.0 * (MAP_X1 - MAP_X0)
-    y = MAP_Y0 + 24 + (78 - lat) / 136.0 * (MAP_Y1 - MAP_Y0 - 24)
+    y = MAP_Y0 + 20 + (78 - lat) / 136.0 * (MAP_Y1 - MAP_Y0 - 20)
     return (x, y)
 
-d.rectangle([MAP_X0, MAP_Y0 + 22, MAP_X1, MAP_Y1], fill=SEA, outline=FAINT, width=1)
-for poly in CONTINENTS:
-    d.polygon([project(lon, lat) for lon, lat in poly], fill=LAND,
-              outline=(170, 158, 130))
+def inside(lon, lat, poly):
+    """Ray-casting point-in-polygon test."""
+    inside_flag = False
+    n = len(poly)
+    j = n - 1
+    for i in range(n):
+        xi, yi = poly[i]
+        xj, yj = poly[j]
+        if (yi > lat) != (yj > lat):
+            xin = (xj - xi) * (lat - yi) / (yj - yi) + xi
+            if lon < xin:
+                inside_flag = not inside_flag
+        j = i
+    return inside_flag
 
+# dotted land: sample a grid, draw a dot wherever it falls on land
+d.rectangle([MAP_X0, MAP_Y0 + 18, MAP_X1, MAP_Y1], fill=SEA, outline=FAINT, width=1)
+lon = -168
+while lon <= 172:
+    lat = -54
+    while lat <= 78:
+        if any(inside(lon, lat, poly) for poly in CONTINENTS):
+            px, py = project(lon, lat)
+            d.ellipse([px - 1.5, py - 1.5, px + 1.5, py + 1.5], fill=LAND_DOT)
+        lat += 3
+    lon += 4
+
+# pins, coloured by the story's region
+PIN_REGIONS = {"1": "North America", "2": "Middle East", "3": "East Asia",
+               "4·10": "North America", "5": "Africa", "6": "South Asia",
+               "7": "Middle East", "8": "Europe", "9": "South America",
+               "11": "Europe", "12": "Middle East", "13": "East Asia"}
 PINS = [("1", -95, 38), ("2", 47, 25), ("3", 100, 40), ("4·10", -74, 41),
         ("5", 31, 30), ("6", 90, 24), ("7", 56, 26), ("8", 50, 53),
         ("9", -75, 10), ("11", 19, 52), ("12", 35, 32), ("13", 121, 31)]
 for label, lon, lat in PINS:
     px, py = project(lon, lat)
+    col = REGION_COLOR[PIN_REGIONS[label]]
     if len(label) > 2:
-        d.ellipse([px - 13, py - 7, px + 13, py + 7], fill=RED,
+        d.ellipse([px - 13, py - 7, px + 13, py + 7], fill=col,
                   outline=(255, 255, 255), width=1)
         put_centre(px, py - 6, label, sb(8), (255, 255, 255))
     else:
-        d.ellipse([px - 7, py - 7, px + 7, py + 7], fill=RED,
+        d.ellipse([px - 7, py - 7, px + 7, py + 7], fill=col,
                   outline=(255, 255, 255), width=1)
         put_centre(px, py - 6, label, sb(9), (255, 255, 255))
 
 # timeline rows
-ty = MAP_Y0 + 24
+ty = MAP_Y0 + 20
 for t, what in TIMELINE:
     d.text((TL_X0, ty), t, font=sb(12), fill=NAVY)
     d.text((TL_X0 + 52, ty), what, font=sr(12), fill=INK)
-    ty += 17
+    ty += 13
+
+# ---------------------------------------------- stories by region
+BAR_Y0, BAR_Y1 = 792, 834
+d.text((14, BAR_Y0 + 6), "STORIES BY REGION", font=sb(10), fill=NAVY)
+bar_items = sorted(REGIONS.items(), key=lambda kv: -kv[1])
+COL_W = (1010 - 210) / len(bar_items)
+for i, (region, count) in enumerate(bar_items):
+    cx = 210 + COL_W * (i + 0.5)
+    put_centre(cx, BAR_Y0 + 2, str(count), sb(9),
+               REGION_COLOR[region])
+    hgt = 3 + count * 2
+    d.rectangle([cx - 13, BAR_Y1 - 10 - hgt, cx + 13, BAR_Y1 - 10],
+                fill=REGION_COLOR[region])
+    put_centre(cx, BAR_Y1 - 8, REGION_SHORT[region], sb(8), GREY)
+d.line([200, BAR_Y1 - 10, 1010, BAR_Y1 - 10], fill=FAINT, width=1)
 
 # ------------------------------------------------------- the list
-d.text((14, 734), "AND ALSO — STORIES 14–33", font=sb(13), fill=NAVY)
-ly = 754
-for i, (num, region, src, text) in enumerate(REST):
-    col = i // 10
-    row = i % 10
-    x0 = 14 + col * 508
-    y = ly + row * 17
-    d.text((x0, y), f"{num}.", font=sb(12), fill=RED)
-    d.text((x0 + 26, y), text, font=sr(12), fill=INK)
-    tw = d.textlength(text, font=sr(12))
-    d.text((x0 + 26 + tw + 5, y), f"— {src}", font=sb(10), fill=GREY)
+d.text((14, 840), "AND ALSO — STORIES 14–33", font=sb(13), fill=NAVY)
+LIST_COLS = [14, 348, 682]
+ly = 858
+overflow = []
+for i, (num, region, city, src, text) in enumerate(REST):
+    col, row = i // 7, i % 7
+    x0 = LIST_COLS[col]
+    y = ly + row * 14
+    d.text((x0, y), f"{num}.", font=sb(10), fill=RED)
+    d.text((x0 + 22, y), city, font=sb(10), fill=INK)
+    cw = d.textlength(city, font=sb(10))
+    d.text((x0 + 22 + cw + 4, y), "— " + text, font=sr(10), fill=INK)
+    tw = d.textlength("— " + text, font=sr(10))
+    d.text((x0 + 22 + cw + 4 + tw + 4, y), "— " + src, font=sb(9), fill=GREY)
+    total_w = 22 + cw + 4 + tw + 4 + d.textlength("— " + src, font=sb(9))
+    if total_w > 318:
+        overflow.append((num, round(total_w)))
 
 # ------------------------------------------------------ date check
-d.rectangle([14, 930, 1010, 1006], outline=RED, width=2)
-d.text((24, 936), "DATE CHECK — THESE ARE NOT 25 NOVEMBER", font=sb(12), fill=RED)
+d.rectangle([14, 958, 1010, 1012], outline=RED, width=2)
+d.text((24, 962), "DATE CHECK — THESE ARE NOT 25 NOVEMBER", font=sb(12), fill=RED)
 for i, (what, when) in enumerate(DATECHECK):
     col, row = i % 2, i // 2
     x0 = 30 + col * 490
-    y = 956 + row * 17
+    y = 976 + row * 12
     d.text((x0, y), "×", font=sb(13), fill=RED)
-    d.text((x0 + 16, y), what, font=sr(12), fill=INK)
-    ww = d.textlength(what, font=sr(12))
-    d.text((x0 + 16 + ww + 6, y), f"— {when}", font=sb(11), fill=GREY)
-put_centre(512, 992,
-           "Every story here happened or was first reported on Wednesday 25 November 2026. Sources are named on each story.",
-           sr(10), GREY)
+    d.text((x0 + 16, y), what, font=sr(11), fill=INK)
+    ww = d.textlength(what, font=sr(11))
+    d.text((x0 + 16 + ww + 6, y), f"— {when}", font=sb(10), fill=GREY)
+d.text((24, 1000),
+       "HOW SURE:  OFFICIAL = government or institution  ·  REPORTED = wire or two sources  ·  "
+       "CLAIM = one side's claim  ·  ONGOING = still unfolding",
+       font=sr(9), fill=GREY)
 
 canvas.save(OUT, "PNG", optimize=True)
 print("saved", OUT, os.path.getsize(OUT), "bytes",
       "| stories:", N_STORIES, "| regions:", len(REGIONS),
-      "| sources:", len(SOURCES))
+      "| sources:", len(SOURCES), "| list overflow:", overflow)

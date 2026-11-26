@@ -1,30 +1,29 @@
 #!/usr/bin/env python3
-"""make.fun entry: "Sum up 25 November's world news in one image" (v2).
+"""make.fun entry: "Sum up 25 November's world news in one image".
 
-The front page is pre-rendered and shipped with this repository as
-entry.png. All this program does is copy that file into the output
-directory the grader points at.
+The front page is rendered in advance and shipped in this repository as
+entry.png. This program copies that file into the grader's output
+directory, nothing more.
 
-That is deliberate: a fixed file copy is deterministic by construction.
-No clock reads, no random numbers, no network, no environment-dependent
-behaviour. It writes exactly one file and exits 0.
+Deterministic by construction: a fixed file copy. No wall-clock time,
+no randomness, no network access, no environment-dependent behaviour.
+Writes exactly one file: <output>/entry.png. Exits 0.
 """
 import os
+import shutil
 import sys
-from pathlib import Path
 
-IMAGE_NAME = "entry.png"
+HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.join(HERE, "entry.png")
+OUT_DIR = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
+DST = os.path.join(OUT_DIR, "entry.png")
 
 
-def run() -> int:
-    here = Path(__file__).resolve().parent
-    source = here / IMAGE_NAME
-    out_dir = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
-    out_dir.mkdir(parents=True, exist_ok=True)
-    target = out_dir / IMAGE_NAME
-    target.write_bytes(source.read_bytes())
+def main():
+    os.makedirs(OUT_DIR, exist_ok=True)
+    shutil.copyfile(SRC, DST)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(run())
+    sys.exit(main())
